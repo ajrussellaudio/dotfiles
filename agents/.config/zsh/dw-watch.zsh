@@ -12,12 +12,12 @@
 #   deep-review says Request changes       → feedback to the implementer
 #   deep-review says Approve, CI green     → gh pr ready (required checks
 #                                            passed, nothing failed)
+#   PR no longer a draft, reviewer idle    → close the reviewer pane
 #   Copilot or a human leaves feedback     → feedback to the implementer
 #   Copilot approves or wants a closer look → post the PR to Google Chat
 #   CI failed                              → feedback to the implementer
 #   approved by a human, CI green          → tell you it's ready to merge
-#   PR merged                              → close the reviewer pane, stop
-#   PR closed, or window gone              → stop
+#   PR merged or closed, or window gone    → stop
 #
 # It never merges: that's for humans only.
 #
@@ -153,7 +153,7 @@ _dw_draft_tick() {
   [[ "$ci" == pending ]] && return
 
   if [[ "$verdict" == Approve && "$ci" == pass ]]; then
-    gh pr ready "$num" >/dev/null && _dw_notify "#$num approved by deep-review — marked ready"
+    gh pr ready "$num" >/dev/null && _dw_notify "#$num approved by deep-review — marked ready" && _dw_close_reviewer
   elif [[ "$verdict" == "Request changes" ]] && ! _dw_forwarded "$id"; then
     _dw_forward "We have PR feedback from deep-review on $url." "$id"
   fi
@@ -198,8 +198,9 @@ _dw_tick() {
   IFS=$'\t' read -r num url draft prstate sha base decision title < <(
     jq -r '[.number, .url, .isDraft, .state, .headRefOid, .baseRefName, (.reviewDecision | if . == null or . == "" then "NONE" end), .title] | @tsv' <<<"$pr")
 
+  [[ "$draft" == false ]] && _dw_close_reviewer
+
   if [[ "$prstate" != OPEN ]]; then
-    [[ "$prstate" == MERGED ]] && _dw_close_reviewer
     _dw_notify "#$num is ${prstate:l} — stopping"
     finished=1
     return
@@ -249,13 +250,18 @@ _dw_tick() {
   fi
 }
 
-# The review is finished once the PR merges. Closing the reviewer's pane
-# means the worktree teardown only stops for something unexpected. Only a
-# pane in the implementer's window, in case a restarted tmux reused the ID.
+# deep-review only runs on drafts, so once the PR is ready the reviewer is done.
+# Closing its pane once its last turn ends means the worktree teardown only
+# stops for something unexpected. Only a pane in the implementer's window, in
+# case a restarted tmux reused the ID.
 _dw_close_reviewer() {
-  [[ -n "$reviewer" ]] && _dw_pane_exists "$reviewer" || return 0
-  [[ "$(tmux display-message -p -t "$reviewer" '#{window_id}')" == "$(tmux display-message -p -t "$impl" '#{window_id}')" ]] || return 0
-  tmux kill-pane -t "$reviewer" && _dw_log "closed reviewer pane $reviewer"
+  [[ -n "$reviewer" ]] || return 0
+  if _dw_pane_exists "$reviewer"; then
+    _dw_pane_idle "$reviewer" || return 0
+    [[ "$(tmux display-message -p -t "$reviewer" '#{window_id}')" == "$(tmux display-message -p -t "$impl" '#{window_id}')" ]] &&
+      tmux kill-pane -t "$reviewer" && _dw_log "closed reviewer pane $reviewer"
+  fi
+  reviewer=""
 }
 
 # Everything local that should prompt a GitHub read: a push, or either agent
