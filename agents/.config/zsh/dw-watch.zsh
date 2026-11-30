@@ -38,10 +38,18 @@ _dw_max_rounds=3
 
 _dw_log() { print -r -- "$(date +%H:%M) $*" }
 
+# terminal-notifier posts as its own app, so its notifications don't borrow
+# the terminal's name and can be set to Alerts (stay until closed) in System
+# Settings → Notifications without changing anything else's. The subtitle says
+# which watcher sent it.
 _dw_notify() {
   _dw_log "$1"
-  command -v osascript >/dev/null &&
-    osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "dw-watch"' -e 'end run' "$1" >/dev/null 2>&1
+  if command -v terminal-notifier >/dev/null; then
+    terminal-notifier -title dw-watch -subtitle "${ticket:-$branch}" -message "$1" >/dev/null 2>&1
+  elif command -v osascript >/dev/null; then
+    osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "dw-watch" subtitle (item 2 of argv)' -e 'end run' \
+      "$1" "${ticket:-$branch}" >/dev/null 2>&1
+  fi
 }
 
 _dw_pane_exists() { tmux display-message -p -t "$1" '' &>/dev/null }

@@ -33,6 +33,10 @@ merged=$(jq --argjson tracked "$tracked_hooks" '
 
 stow_pkg "agents"
 
+# dw-watch's notifications. Set it to Alerts in System Settings → Notifications
+# → terminal-notifier so they stay until closed.
+[[ "$OSTYPE" == darwin* ]] && brew_install terminal-notifier
+
 # Register global (user-scope) MCP servers.
 #
 # These live in ~/.claude.json, which interleaves config with session state and
