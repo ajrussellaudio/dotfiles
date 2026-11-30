@@ -234,6 +234,8 @@ A posted review has two audiences: a human skimming it, and an agent parsing the
 
 Above the fold, in order: the verdict, then one line per finding.
 
+- **The verdict line is a fixed format**, because scripts route the PR on it. The body's first line is exactly `**Approve**` or `**Request changes**`, then ` — ` and the finding counts. The format and the verdict are the same whether the review posts as an approval, a change request, or — on your own PR, where GitHub allows neither — a plain comment.
+- **The verdict follows from severities.** Any Critical or unprefixed (required) finding means `**Request changes**`; a review whose findings are all Nit, Optional, Consider or FYI is `**Approve**`.
 - **Each bullet stands alone.** State the symptom and its consequence — "token bucket is rebuilt per request, so the limiter never limits", not "fix the limiter". A bullet that can't be acted on without expanding the details has failed.
 - **Keep the severity prefix** from Step 4, so required and optional separate at a glance.
 - **Anchor each bullet** to `file:line`.

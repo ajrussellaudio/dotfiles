@@ -44,7 +44,14 @@ dowork() {
   # down the worktree and its window, as cwrm does. (qq) single-quotes the
   # prompt so quotes or $ in the extra text survive being typed into the shell.
   prompt="/implement ${ticket}${extra:+ $extra}"
-  tmux send-keys -t ":${ticket}" "claude ${(qq)prompt}; remove-current-worktree" Enter
+  local impl_pane watch_pane
+  impl_pane=$(tmux list-panes -t ":${ticket}" -F '#{pane_id}' | head -n 1)
+  tmux send-keys -t "$impl_pane" "claude ${(qq)prompt}; remove-current-worktree" Enter
+
+  # A short pane underneath relays review rounds between this session and a
+  # fresh-context deep-review once the PR exists (see dw-watch.zsh).
+  watch_pane=$(tmux split-window -v -d -l 8 -t "$impl_pane" -c '#{pane_current_path}' -P -F '#{pane_id}') || return 1
+  tmux send-keys -t "$watch_pane" "dw-watch ${impl_pane} ${(q)branch} && exit" Enter
 }
 
 alias dw=dowork

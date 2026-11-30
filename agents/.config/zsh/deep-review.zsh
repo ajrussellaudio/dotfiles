@@ -1,3 +1,9 @@
+# Shared with dw-watch, which starts each review round with the same prompt.
+_deep_review_prompt() {
+  local pr_number="$1" pr_url="$2" base_branch="$3"
+  print -r -- "/deep-review - Review PR #${pr_number}: ${pr_url}. Read the PR description and any linked issues first to establish intent, then review the changes between HEAD and origin/${base_branch}."
+}
+
 deep-review() {
   local pr_number="$1"
 
@@ -20,7 +26,7 @@ deep-review() {
 
   # create-worktree already fetched and placed the worktree at origin/<branch>,
   # and gh pr checkout fetches too — so no pull is needed here.
-  local review_cmd="claude \"/deep-review - Review PR #${pr_number}: ${pr_url}. Read the PR description and any linked issues first to establish intent, then review the changes between HEAD and origin/${base_branch}.\""
+  local review_cmd="claude ${(qq)$(_deep_review_prompt "$pr_number" "$pr_url" "$base_branch")}"
 
   if type create-worktree &>/dev/null; then
     local win_name="review-PR-${pr_number}"
