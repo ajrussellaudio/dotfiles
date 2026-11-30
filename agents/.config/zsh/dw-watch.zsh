@@ -15,7 +15,11 @@
 #   Copilot or a human leaves feedback     → feedback to the implementer
 #   Copilot approves or wants a closer look → post the PR to Google Chat
 #   CI failed                              → feedback to the implementer
-#   PR merged or closed, or window gone    → stop
+#   approved by a human, CI green          → tell you it's ready to merge
+#   PR merged                              → close the reviewer pane, stop
+#   PR closed, or window gone              → stop
+#
+# It never merges: that's for humans only.
 #
 # Feedback waits for CI to finish so the implementer gets both at once, and
 # only goes to an idle pane: the Stop / UserPromptSubmit hooks in
@@ -187,14 +191,15 @@ _dw_ready_tick() {
 
 _dw_tick() {
   setopt localoptions pipefail
-  local pr num url title draft prstate sha base ci reviews
+  local pr num url title draft prstate sha base decision ci reviews
   local -a human new
 
-  pr=$(gh pr view "$branch" --json number,url,title,isDraft,state,headRefOid,baseRefName 2>/dev/null) || { _dw_no_pr; return 0 }
-  IFS=$'\t' read -r num url draft prstate sha base title < <(
-    jq -r '[.number, .url, .isDraft, .state, .headRefOid, .baseRefName, .title] | @tsv' <<<"$pr")
+  pr=$(gh pr view "$branch" --json number,url,title,isDraft,state,headRefOid,baseRefName,reviewDecision 2>/dev/null) || { _dw_no_pr; return 0 }
+  IFS=$'\t' read -r num url draft prstate sha base decision title < <(
+    jq -r '[.number, .url, .isDraft, .state, .headRefOid, .baseRefName, (.reviewDecision | if . == null or . == "" then "NONE" end), .title] | @tsv' <<<"$pr")
 
   if [[ "$prstate" != OPEN ]]; then
+    [[ "$prstate" == MERGED ]] && _dw_close_reviewer
     _dw_notify "#$num is ${prstate:l} — stopping"
     finished=1
     return
@@ -235,6 +240,22 @@ _dw_tick() {
   if [[ "$ci" == fail ]] && ! _dw_forwarded "ci:$sha"; then
     _dw_forward "CI failed on $url." || true
   fi
+
+  # Merging is for humans only: say it's their turn, once per approved commit
+  # (a push dismisses approvals, so a re-approval notifies again).
+  if [[ "$draft" == false && "$decision" == APPROVED && "$ci" == pass ]] && ! _dw_forwarded "approved:$sha"; then
+    forwarded+=("approved:$sha")
+    _dw_notify "#$num approved — ready for you to merge"
+  fi
+}
+
+# The review is finished once the PR merges. Closing the reviewer's pane
+# means the worktree teardown only stops for something unexpected. Only a
+# pane in the implementer's window, in case a restarted tmux reused the ID.
+_dw_close_reviewer() {
+  [[ -n "$reviewer" ]] && _dw_pane_exists "$reviewer" || return 0
+  [[ "$(tmux display-message -p -t "$reviewer" '#{window_id}')" == "$(tmux display-message -p -t "$impl" '#{window_id}')" ]] || return 0
+  tmux kill-pane -t "$reviewer" && _dw_log "closed reviewer pane $reviewer"
 }
 
 # Everything local that should prompt a GitHub read: a push, or either agent
