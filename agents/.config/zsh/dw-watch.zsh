@@ -14,11 +14,15 @@
 #   deep-review says Approve, CI green     → gh pr ready (required checks
 #                                            passed, nothing failed)
 #   PR no longer a draft, reviewer idle    → close the reviewer pane
+#   PR no longer a draft                   → implementer moves the ticket to
+#                                            In Review
 #   Copilot or a human leaves feedback     → feedback to the implementer
 #   Copilot approves or wants a closer look → post the PR to Google Chat
 #   CI failed                              → feedback to the implementer
 #   approved by a human, CI green          → tell you it's ready to merge
-#   PR merged or closed, or window gone    → stop
+#   PR merged                              → implementer moves the ticket to
+#                                            Done, then stop
+#   PR closed, or window gone              → stop
 #
 # It never merges: that's for humans only.
 #
@@ -244,8 +248,27 @@ _dw_tick() {
   [[ "$draft" == false ]] && _dw_close_reviewer
 
   if [[ "$prstate" != OPEN ]]; then
-    _dw_notify "#$num is ${prstate:l} — stopping"
+    if [[ "$prstate" == MERGED && -n "$ticket" ]]; then
+      # wait for the implementer, then for it to finish moving the ticket
+      _dw_pane_idle "$impl" || return
+      if ! _dw_forwarded "jira:done"; then
+        forwarded+=("jira:done")
+        _dw_send "$impl" "The PR is merged. Move Jira ticket ${ticket} to Done."
+        _dw_log "asked the implementer to move $ticket to Done"
+        return
+      fi
+      _dw_notify "#$num merged; the implementer has handled $ticket → Done — check it, then close the session"
+    else
+      _dw_notify "#$num is ${prstate:l} — stopping"
+    fi
     finished=1
+    return
+  fi
+
+  if [[ "$draft" == false && -n "$ticket" ]] && ! _dw_forwarded "jira:review" && _dw_pane_idle "$impl"; then
+    forwarded+=("jira:review")
+    _dw_send "$impl" "The PR is out of draft. Move Jira ticket ${ticket} to In Review."
+    _dw_log "asked the implementer to move $ticket to In Review"
     return
   fi
 
@@ -321,6 +344,9 @@ dw-watch() {
   # What has been sent already, so a restarted watcher doesn't send it again.
   local state_file="$_dw_state_dir/${branch//\//-}.state"
   local reviewer="" reviewed_sha="" chat_posted="" me finished="" pr_wait_logged="" idle_notified=""
+  # the Jira key, from dowork's <type>/<KEY>-<words> branch name
+  local ticket=""
+  [[ "$branch" =~ '/([A-Z][A-Z0-9]*-[0-9]+)-' ]] && ticket="${match[1]}"
   local -i rounds=0
   local -a forwarded=()
 
