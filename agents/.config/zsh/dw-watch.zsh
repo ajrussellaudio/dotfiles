@@ -8,6 +8,7 @@
 # a local signal changed or 120s have passed, since Copilot, humans and CI leave
 # no local trace. Each read acts at most once per commit or review:
 #
+#   no PR, implementation committed, idle  → ask the implementer for a draft PR
 #   draft, new commit, implementer idle    → fresh /deep-review in a reviewer pane
 #   deep-review says Request changes       → feedback to the implementer
 #   deep-review says Approve, CI green     → gh pr ready (required checks
@@ -134,14 +135,33 @@ _dw_post_chat() {
   _dw_notify "#$num ready — approve the Google Chat post in the implement pane"
 }
 
-# No PR yet: opening the draft is still yours, so say once that it's waiting,
-# and notify each time the implementer goes idle without one.
+# /implement ends by committing, so an idle implementer with new commits and
+# no uncommitted changes has finished. One that stopped mid-way to ask you
+# something fails this, and gets you notified instead. All local git.
+_dw_implement_done() {
+  local base
+  base=$(git rev-parse --verify -q --abbrev-ref refs/remotes/origin/HEAD) || base=origin/main
+  (( $(git rev-list --count "$base..HEAD" 2>/dev/null || print 0) > 0 )) && git diff --quiet HEAD
+}
+
+# No PR yet: once implementation is done, ask the implementer to open the
+# draft (once per commit); if it's idle short of that, it's waiting on you.
 _dw_no_pr() {
   [[ -n "$pr_wait_logged" ]] || { pr_wait_logged=1; _dw_log "waiting for a PR on $branch"; }
-  if _dw_pane_idle "$impl"; then
-    [[ -n "$idle_notified" ]] || { idle_notified=1; _dw_notify "$branch: implementer is idle with no PR — open a draft PR to start review"; }
-  else
+  if ! _dw_pane_idle "$impl"; then
     idle_notified=""
+    return
+  fi
+  local head
+  head=$(git rev-parse HEAD)
+  if _dw_implement_done; then
+    _dw_forwarded "draft:$head" && return
+    forwarded+=("draft:$head")
+    _dw_send "$impl" "Implementation is committed. Push the branch and open a draft PR for it."
+    _dw_log "asked the implementer to open a draft PR"
+  elif [[ -z "$idle_notified" ]]; then
+    idle_notified=1
+    _dw_notify "$branch: implementer is idle with no PR and uncommitted or no new work — it may be waiting on you"
   fi
 }
 
@@ -315,6 +335,7 @@ dw-watch() {
     signals=$(_dw_local_signals)
     if [[ "$signals" == " "* ]]; then
       _dw_no_pr  # not pushed, so there can't be a PR
+      typeset -p reviewer reviewed_sha chat_posted rounds forwarded >"$state_file"
     elif [[ "$signals" != "$last_signals" ]] || (( SECONDS - last_read >= interval )); then
       _dw_tick
       typeset -p reviewer reviewed_sha chat_posted rounds forwarded >"$state_file"
