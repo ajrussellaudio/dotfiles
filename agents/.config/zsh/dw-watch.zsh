@@ -25,7 +25,8 @@
 # only goes to an idle pane: the Stop / UserPromptSubmit hooks in
 # ~/.claude/settings.json record each Claude pane as idle or busy.
 #
-# Google Chat posts go to $DW_GCHAT_WEBHOOK; leave it unset to skip them.
+# Google Chat posts go to $DW_GCHAT_SPACE through the Google Chat connector;
+# leave it unset to get a notification instead.
 
 _dw_state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/dw"
 _dw_max_rounds=3
@@ -99,16 +100,38 @@ _dw_start_review() {
   _dw_log "deep-review round $(( rounds + 1 )) on ${sha:0:7}"
 }
 
+# A one-line, plain-English summary of the PR, as you'd write it in Chat.
+_dw_chat_line() {
+  local body line
+  body=$(gh pr view "$num" --json body --jq .body 2>/dev/null)
+  line=$(claude -p "Summarise this pull request in one line for a team chat, as its author would.
+Reply with only that line: plain English, sentence case, at most 10 words, no ticket key, no type prefix like feat: or fix:, no full stop.
+Example: Add CTAs to a List module
+
+Title: ${title}
+
+Description:
+${body:0:3000}" --model haiku </dev/null) || return 1
+  # keep the last non-empty line, in case the model added any preamble
+  line=$(print -r -- "$line" | sed '/^[[:space:]]*$/d' | tail -n 1)
+  [[ -n "$line" ]] && print -r -- "$line"
+}
+
+# Hands the Chat post to the implementer, which sends it to $DW_GCHAT_SPACE
+# (spaces/…, set outside this public repo) through the Google Chat connector.
+# The connector asks before every send, so you see the exact message and
+# approve it with a keypress; that's also why it can't post from claude -p,
+# where nobody is there to approve.
 _dw_post_chat() {
-  if [[ -z "$DW_GCHAT_WEBHOOK" ]]; then
-    _dw_notify "#$num is ready for human review (DW_GCHAT_WEBHOOK unset, not posted)"
+  if [[ -z "$DW_GCHAT_SPACE" ]]; then
+    _dw_notify "#$num is ready for human review (DW_GCHAT_SPACE unset, not posted)"
     return 0
   fi
-  local payload
-  payload=$(jq -n --arg text "<${url}|${title}>" '{text: $text}')
-  curl -fsS -X POST -H 'Content-Type: application/json; charset=UTF-8' \
-    --data "$payload" "$DW_GCHAT_WEBHOOK" >/dev/null || return 1
-  _dw_notify "posted #$num to Google Chat"
+  local line
+  line=$(_dw_chat_line) || line="$title"
+  # one line: a newline typed into Claude's prompt would submit it early
+  _dw_send "$impl" "The PR is ready for human review. Post it to the Google Chat conversation ${DW_GCHAT_SPACE} with send_message: the messageText is \"${line}\", then a blank line, then ${url} on its own line. Send nothing else."
+  _dw_notify "#$num ready — approve the Google Chat post in the implement pane"
 }
 
 # No PR yet: opening the draft is still yours, so say once that it's waiting,
