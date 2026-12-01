@@ -117,14 +117,15 @@ _dw_start_review() {
 _dw_chat_line() {
   local body line
   body=$(gh pr view "$num" --json body --jq .body 2>/dev/null)
-  line=$(claude -p "Summarise this pull request in one line for a team chat, as its author would.
-Reply with only that line: plain English, sentence case, at most 10 words, no ticket key, no type prefix like feat: or fix:, no full stop.
-Example: Add CTAs to a List module
-
-Title: ${title}
+  # No tools, MCP servers or default system prompt: given the run of your
+  # setup, the model wanders off to inspect the repo instead of summarising.
+  line=$(claude -p "Title: ${title}
 
 Description:
-${body:0:3000}" --model haiku </dev/null) || return 1
+${body:0:3000}" --model haiku --tools "" --strict-mcp-config --system-prompt 'You summarise a pull request in one line for a team chat, as its author would.
+The line follows the words "PR to", so start with a lowercase verb, and keep the capitals of names.
+Reply with only that line: plain English, at most 10 words, no ticket key, no type prefix like feat: or fix:, no full stop.
+Example: add CTAs to a List module' </dev/null) || return 1
   # keep the last non-empty line, in case the model added any preamble
   line=$(print -r -- "$line" | sed '/^[[:space:]]*$/d' | tail -n 1)
   [[ -n "$line" ]] && print -r -- "$line"
@@ -141,7 +142,8 @@ _dw_post_chat() {
     return 0
   fi
   local line
-  line=$(_dw_chat_line) || line="$title"
+  line=$(_dw_chat_line) || line="${title#*: }"
+  line="${ticket:+[$ticket] }PR to ${(L)line[1]}${line[2,-1]}"
   # one line: a newline typed into Claude's prompt would submit it early
   _dw_send "$impl" "The PR is ready for human review. Post it to the Google Chat conversation ${DW_GCHAT_SPACE} with send_message: the messageText is \"${line}\", then a blank line, then ${url} on its own line. Send nothing else."
   _dw_notify "#$num ready — approve the Google Chat post in the implement pane"
