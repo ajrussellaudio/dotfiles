@@ -11,6 +11,8 @@
 #   no PR, implementation committed, idle  → ask the implementer for a draft PR
 #   draft, new commit, implementer idle    → fresh /deep-review in a reviewer pane
 #   deep-review says Request changes       → feedback to the implementer
+#   deep-review approves with Nit, Consider → implementer weighs them; a push
+#     or Optional findings                   gets a fresh review, none moves on
 #   deep-review says Approve, CI green     → gh pr ready (required checks
 #                                            passed, nothing failed)
 #   PR no longer a draft, reviewer idle    → close the reviewer pane
@@ -34,7 +36,7 @@
 # leave it unset to get a notification instead.
 
 _dw_state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/dw"
-_dw_max_rounds=3
+_dw_max_rounds=7
 
 _dw_log() { print -r -- "$(date +%H:%M) $*" }
 
@@ -133,9 +135,6 @@ Example: add CTAs to a List module' </dev/null) || return 1
 
 # Hands the Chat post to the implementer, which sends it to $DW_GCHAT_SPACE
 # (spaces/…, set outside this public repo) through the Google Chat connector.
-# The connector asks before every send, so you see the exact message and
-# approve it with a keypress; that's also why it can't post from claude -p,
-# where nobody is there to approve.
 _dw_post_chat() {
   if [[ -z "$DW_GCHAT_SPACE" ]]; then
     _dw_notify "#$num is ready for human review (DW_GCHAT_SPACE unset, not posted)"
@@ -146,7 +145,7 @@ _dw_post_chat() {
   line="${ticket:+[$ticket] }PR to ${(L)line[1]}${line[2,-1]}"
   # one line: a newline typed into Claude's prompt would submit it early
   _dw_send "$impl" "The PR is ready for human review. Post it to the Google Chat conversation ${DW_GCHAT_SPACE} with send_message: the messageText is \"${line}\", then a blank line, then ${url} on its own line. Send nothing else."
-  _dw_notify "#$num ready — approve the Google Chat post in the implement pane"
+  _dw_notify "#$num ready — the implementer is posting it to Google Chat"
 }
 
 # /implement ends by committing, so an idle implementer with new commits and
@@ -208,6 +207,23 @@ _dw_draft_tick() {
   id=$(jq -r .id <<<"$latest")
   verdict=$(jq -r .verdict <<<"$latest")
   [[ "$ci" == pending ]] && return
+
+  # Approved with suggestions: the implementer weighs them first. A push brings
+  # a new commit and so a fresh review; with nothing pushed it moves on.
+  if [[ "$verdict" == Approve && $(jq -r .suggestions <<<"$latest") == true ]]; then
+    if ! _dw_forwarded "$id"; then
+      _dw_forward "deep-review approved $url with suggestions (Nit, Consider or Optional). Weigh each one: make and push the changes worth making, and tell me which you're leaving and why." "$id"
+      return
+    fi
+    _dw_pane_idle "$impl" || return
+    local head
+    head=$(git rev-parse HEAD)
+    if [[ "$head" != "$sha" ]]; then
+      _dw_forwarded "unpushed:$head" ||
+        { forwarded+=("unpushed:$head"); _dw_notify "#$num: implementer is idle with unpushed commits — over to you"; }
+      return
+    fi
+  fi
 
   if [[ "$verdict" == Approve && "$ci" == pass ]]; then
     gh pr ready "$num" >/dev/null && _dw_notify "#$num approved by deep-review — marked ready" && _dw_close_reviewer
@@ -296,6 +312,7 @@ _dw_tick() {
   reviews=$(gh api "repos/{owner}/{repo}/pulls/$num/reviews" --paginate --jq '.[] | {
       id, login: .user.login, bot: (.user.type == "Bot"), state, commit: .commit_id,
       verdict: ((.body // "") | capture("^\\*\\*(?<v>Approve|Request changes)\\*\\*").v // null),
+      suggestions: ((.body // "") | split("\n")[0] | test("\\b[1-9][0-9]* (nit|consider|optional)"; "i")),
       heading: ([(.body // "") | split("\n")[] | select(startswith("### "))][0] // "" | ltrimstr("### "))
     }' | jq -s .) || return 0
 
