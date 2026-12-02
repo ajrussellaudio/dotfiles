@@ -140,8 +140,11 @@ _dw_post_chat() {
     _dw_notify "#$num is ready for human review (DW_GCHAT_SPACE unset, not posted)"
     return 0
   fi
+  setopt localoptions extendedglob
   local line
   line=$(_dw_chat_line) || line="${title#*: }"
+  # the model sometimes writes the "PR to" itself, despite being told not to
+  line="${line##(#i)pr to[[:space:]]##}"
   line="${ticket:+[$ticket] }PR to ${(L)line[1]}${line[2,-1]}"
   # one line: a newline typed into Claude's prompt would submit it early
   _dw_send "$impl" "The PR is ready for human review. Post it to the Google Chat conversation ${DW_GCHAT_SPACE} with send_message: the messageText is \"${line}\", then a blank line, then ${url} on its own line. Send nothing else."
