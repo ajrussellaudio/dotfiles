@@ -20,6 +20,7 @@ dw_pane_state() {
 }
 tracked_hooks=$(jq -n --arg busy "$(dw_pane_state busy)" --arg idle "$(dw_pane_state idle)" '{
   UserPromptSubmit: [{hooks: [{type: "command", command: $busy}]}],
+  PreToolUse:       [{hooks: [{type: "command", command: $busy}]}],
   Stop:             [{hooks: [{type: "command", command: $idle}]}]
 }')
 merged=$(jq --argjson tracked "$tracked_hooks" '

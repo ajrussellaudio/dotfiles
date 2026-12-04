@@ -29,7 +29,7 @@
 # It never merges: that's for humans only.
 #
 # Feedback waits for CI to finish so the implementer gets both at once, and
-# only goes to an idle pane: the Stop / UserPromptSubmit hooks in
+# only goes to an idle pane: the Stop / UserPromptSubmit / PreToolUse hooks in
 # ~/.claude/settings.json record each Claude pane as idle or busy.
 #
 # Google Chat posts go to $DW_GCHAT_SPACE through the Google Chat connector;
@@ -56,9 +56,21 @@ _dw_notify() {
 
 _dw_pane_exists() { tmux display-message -p -t "$1" '' &>/dev/null }
 
+# A turn can end with background work still running (e.g. /implement's review
+# agents), and their tool calls mark the pane busy again only once they start.
+# So idle counts only once it has lasted DW_IDLE_GRACE seconds; before that the
+# pane is "settling". The change from settling to idle triggers a GitHub read
+# like any other local signal.
 _dw_pane_state() {
-  local f="$_dw_state_dir/panes/$1"
-  [[ -n "$1" && -r "$f" ]] && print -r -- "$(<"$f")"
+  zmodload -F zsh/stat b:zstat
+  zmodload zsh/datetime
+  local f="$_dw_state_dir/panes/$1" state
+  local -a mtime
+  [[ -n "$1" && -r "$f" ]] || return
+  state="$(<"$f")"
+  zstat -A mtime +mtime -- "$f"
+  [[ "$state" == idle ]] && (( EPOCHSECONDS - mtime[1] < ${DW_IDLE_GRACE:-60} )) && state=settling
+  print -r -- "$state"
 }
 
 _dw_pane_idle() { [[ "$(_dw_pane_state "$1")" == idle ]] }
